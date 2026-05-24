@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WhatsApp Sender Pro</string>
+    <string name="accessibility_service_label">WhatsApp Sender Automation</string>
+    <string name="accessibility_service_summary">Pastes and sends pre-approved WhatsApp messages on your behalf</string>
+    <string name="accessibility_service_description">
+        WhatsApp Sender Pro uses accessibility to paste your approved messages into WhatsApp\'s input field and tap Send.
+        It only interacts with com.whatsapp and com.whatsapp.w4b. It does not read or transmit your personal conversations.
+    </string>
+
+    <string name="notif_channel_sender">WhatsApp Sender</string>
+    <string name="notif_channel_sender_desc">Foreground notification while the sender is running</string>
+    <string name="notif_channel_a11y">Accessibility Keep-Alive</string>
+    <string name="notif_channel_a11y_desc">Keeps the accessibility service reliable</string>
+
+    <string name="notif_title_running">WhatsApp Sender Pro</string>
+    <string name="notif_title_idle">Sender idle</string>
+    <string name="notif_stop_action">Stop</string>
+
+    <!-- Dashboard -->
+    <string name="dashboard_title">Dashboard</string>
+    <string name="settings_title">Settings</string>
+    <string name="logs_title">Logs</string>
+    <string name="recipients_title">Recipients</string>
+    <string name="variations_title">Message Variations</string>
+
+    <string name="start_automation">Start Automation</string>
+    <string name="stop_automation">Stop</string>
+
+    <!-- Setup -->
+    <string name="setup_title">Setup</string>
+    <string name="setup_supabase_url">Supabase Project URL</string>
+    <string name="setup_supabase_key">Supabase Anon Key</string>
+    <string name="setup_test_conn">Test Connection</string>
+    <string name="setup_save">Save &amp; Continue</string>
+    <string name="setup_intro">Paste your Supabase project URL and anon key. They are stored encrypted on this device only.</string>
+
+    <!-- Legal / warning -->
+    <string name="legal_warning">For authorized private/business use only. You are solely responsible for complying with WhatsApp\'s Terms of Service and for obtaining the recipient\'s consent before sending messages.</string>
+
+    <!-- Permission banner -->
+    <string name="perm_banner_a11y">Accessibility service is off. Tap to enable.</string>
+    <string name="perm_banner_notif">Notifications are off. Tap to enable.</string>
+
+    <!-- Runtime state messages -->
+    <string name="status_idle">Idle</string>
+    <string name="status_running">Running</string>
+    <string name="status_waiting_workday">Waiting for 10:00</string>
+    <string name="status_weekend_pause">Weekend pause (Fri/Sat)</string>
+    <string name="status_round_pause">Resting between rounds</string>
+    <string name="status_day_done">Daily quota reached — waiting for next active day</string>
+    <string name="status_paused">Paused due to detected warning</string>
+    <string name="force_start_now">Force Start Now</string>
+</resources>

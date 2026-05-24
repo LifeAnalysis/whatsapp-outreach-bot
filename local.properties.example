@@ -1,0 +1,9 @@
+# Copy this file to local.properties (never commit local.properties).
+
+# Android SDK path (required to build)
+sdk.dir=/Users/YOUR_USER/Library/Android/sdk
+
+# Optional: pre-seed Supabase at build time for local dev only.
+# Leave blank for production builds — users enter credentials in the Setup Wizard.
+SUPABASE_URL=
+SUPABASE_ANON_KEY=

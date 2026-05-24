@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.WhatsAppSenderPro" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor" tools:targetApi="l">@color/wa_teal</item>
+        <item name="android:navigationBarColor">@color/wa_teal</item>
+    </style>
+</resources>

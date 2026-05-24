@@ -1,0 +1,25 @@
+*.iml
+.gradle
+/local.properties
+/.idea/
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+/app/build
+/app/release
+
+# Built APKs — build locally, don't commit
+*.apk
+
+# Kotlin compiler error dumps
+.kotlin/
+
+# Local secrets / ops
+supabase-db.local.env
+.env
+.env.*
+
+# macOS
+Thumbs.db

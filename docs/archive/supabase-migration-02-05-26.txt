@@ -1,0 +1,68 @@
+-- ============================================================================
+-- WhatsApp Sender Pro -- 02.05.26 migration
+-- Run once in Supabase Dashboard -> SQL Editor (same project as the app).
+-- Safe to re-run: every statement is idempotent.
+--
+-- Adds per-account quota tracking so a single phone can drive both
+-- com.whatsapp (regular) and com.whatsapp.w4b (business) with their own
+-- 4-round x 10-message daily caps (40 each, up to 80 total / device / day).
+-- ============================================================================
+
+-- --- New schedule + quota columns -------------------------------------------
+
+alter table public.device_settings
+  add column if not exists daily_limit_per_account int default 40;
+
+alter table public.device_settings
+  add column if not exists account_regular_enabled boolean default true;
+
+alter table public.device_settings
+  add column if not exists account_business_enabled boolean default true;
+
+alter table public.device_settings
+  add column if not exists sent_today_regular int default 0;
+
+alter table public.device_settings
+  add column if not exists sent_today_business int default 0;
+
+alter table public.device_settings
+  add column if not exists rounds_done_today_regular int default 0;
+
+alter table public.device_settings
+  add column if not exists rounds_done_today_business int default 0;
+
+alter table public.device_settings
+  add column if not exists msg_in_round_regular int default 0;
+
+alter table public.device_settings
+  add column if not exists msg_in_round_business int default 0;
+
+-- ISO local date ("yyyy-MM-dd") that the current counters belong to.
+alter table public.device_settings
+  add column if not exists last_workday_date text;
+
+-- --- Tighten the inter-message delay defaults to the new 3-5s window --------
+-- Existing rows keep whatever the user explicitly set. Only the column
+-- defaults change so new devices come up with 3-5s out of the box.
+
+alter table public.device_settings
+  alter column min_msg_delay_sec set default 3;
+
+alter table public.device_settings
+  alter column max_msg_delay_sec set default 5;
+
+-- ============================================================================
+-- Optional: reset an existing row so it starts fresh with the new schema.
+-- Run this only if you want to wipe per-account counters right now.
+-- ============================================================================
+-- update public.device_settings
+-- set sent_today_regular = 0,
+--     sent_today_business = 0,
+--     rounds_done_today_regular = 0,
+--     rounds_done_today_business = 0,
+--     msg_in_round_regular = 0,
+--     msg_in_round_business = 0,
+--     last_workday_date = null,
+--     is_paused = false,
+--     min_msg_delay_sec = 3,
+--     max_msg_delay_sec = 5;

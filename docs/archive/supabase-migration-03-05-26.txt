@@ -1,0 +1,123 @@
+-- ============================================================================
+-- WhatsApp Sender Pro — 03.05.26 migration
+-- Run ONCE in Supabase Dashboard -> SQL Editor (same project as the app).
+-- Safe to re-run: every statement is idempotent.
+--
+-- Changes vs 02.05.26:
+--   1. 60–90 second delay window between messages (was 3–5 s).
+--   2. `send_logs.account_type` and `send_logs.error_code` columns so every
+--      write identifies regular vs business and gives a stable machine-readable
+--      reason on failure.
+--   3. `recipients.account_type`, `recipients.last_attempt_at`,
+--      `recipients.attempt_count` for defensive retry tracking.
+--   4. New `claim_next_recipient(p_device_id, p_account_type)` RPC. Also auto-
+--      releases `processing` rows older than 2 minutes back to `pending` so a
+--      crashed sender can never permanently lock a number.
+--   5. Row-Level Security stays as-is; we don't need to touch it.
+-- ============================================================================
+
+-- --- 1. New columns on send_logs ---------------------------------------------
+
+alter table public.send_logs
+  add column if not exists account_type text;   -- 'regular' | 'business'
+
+alter table public.send_logs
+  add column if not exists error_code text;     -- machine-readable reason on failure
+
+
+-- --- 2. New columns on recipients --------------------------------------------
+
+alter table public.recipients
+  add column if not exists account_type text;   -- which account last touched this row
+
+alter table public.recipients
+  add column if not exists last_attempt_at timestamptz;
+
+alter table public.recipients
+  add column if not exists attempt_count int default 0;
+
+
+-- --- 3. Tighten inter-message delay defaults to 60-90s -----------------------
+--     Existing rows keep whatever was set; only the column defaults change.
+
+alter table public.device_settings
+  alter column min_msg_delay_sec set default 60;
+
+alter table public.device_settings
+  alter column max_msg_delay_sec set default 90;
+
+
+-- --- 4. Rewrite claim_next_recipient ------------------------------------------
+--     Drop the old single-arg signature first so we can create the new one.
+
+drop function if exists public.claim_next_recipient(text);
+
+create or replace function public.claim_next_recipient(
+  p_device_id    text,
+  p_account_type text
+)
+returns setof public.recipients
+language plpgsql
+security definer
+as $$
+begin
+  -- Safety net #1: release any row that another device (or a crashed loop)
+  -- locked into `processing` more than 2 minutes ago. This GUARANTEES that no
+  -- recipient is ever orphaned in processing forever.
+  update public.recipients
+    set status = 'pending',
+        device_id = null,
+        error_message = null,
+        updated_at = now()
+  where status = 'processing'
+    and updated_at < now() - interval '2 minutes';
+
+  -- Safety net #2: hand out the oldest `pending` row, atomically flipping it
+  -- to `processing` under FOR UPDATE SKIP LOCKED so two devices asking at the
+  -- exact same moment receive DIFFERENT rows.
+  return query
+  update public.recipients r
+    set status           = 'processing',
+        device_id        = p_device_id,
+        account_type     = p_account_type,
+        last_attempt_at  = now(),
+        attempt_count    = coalesce(r.attempt_count, 0) + 1,
+        updated_at       = now()
+  where r.id = (
+    select id from public.recipients
+    where status = 'pending'
+    order by created_at asc
+    limit 1
+    for update skip locked
+  )
+  returning *;
+end;
+$$;
+
+grant execute on function public.claim_next_recipient(text, text) to anon, authenticated;
+
+
+-- --- 5. Helper view: how many messages did each device actually send today? --
+--     Used by the app as the SOURCE OF TRUTH for quota enforcement.
+--     "Today" is anchored to Israel local time so the 10:00 reset matches the
+--     user's experience.
+
+create or replace view public.v_sent_today_per_account as
+select device_id,
+       coalesce(account_type, 'unknown') as account_type,
+       count(*) as sent_today
+from public.send_logs
+where action = 'sent'
+  and timestamp >= (current_date + time '10:00') at time zone 'Asia/Jerusalem'
+group by device_id, account_type;
+
+grant select on public.v_sent_today_per_account to anon, authenticated;
+
+
+-- ============================================================================
+-- After applying this file:
+--   1. Run supabase-repair-03-05-26.sql to clean up recipients + counters.
+--   2. Install the updated APK.
+--   3. Re-enable accessibility on the phone (Samsung drops it on reinstall).
+--   4. Start the sender and watch the Diagnostics tab.
+-- ============================================================================

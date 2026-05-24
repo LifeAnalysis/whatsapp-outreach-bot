@@ -1,0 +1,146 @@
+-- ============================================================================
+-- WhatsApp Sender Pro — Supabase setup (single paste)
+-- Run in Supabase Dashboard → SQL Editor → New query → RUN (correct project!)
+-- Run ONCE per project. Re-running may fail on duplicate policies / INSERT rows.
+-- ============================================================================
+
+-- --- SECTION A: Schema + RPC + RLS ------------------------------------------------
+
+-- 1. Recipients ---------------------------------------------------------------
+create table if not exists public.recipients (
+  id uuid primary key default gen_random_uuid(),
+  phone text not null unique,                       -- digits-only E.164 without '+', e.g. 972501234567
+  status text not null default 'pending'
+    check (status in ('pending','processing','sent','failed')),
+  device_id text,
+  sent_at timestamptz,
+  error_message text,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+-- 2. Message variations -------------------------------------------------------
+create table if not exists public.message_variations (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  text text not null,
+  is_active boolean default true,
+  created_at timestamptz default now()
+);
+
+-- 3. Send logs ----------------------------------------------------------------
+create table if not exists public.send_logs (
+  id uuid primary key default gen_random_uuid(),
+  recipient_id uuid references public.recipients(id) on delete set null,
+  device_id text not null,
+  phone text,
+  variation_id uuid,
+  action text not null,
+  status text,
+  message_text text,
+  error_message text,
+  timestamp timestamptz default now()
+);
+
+-- 4. Device settings / runtime state -----------------------------------------
+create table if not exists public.device_settings (
+  device_id text primary key,
+  daily_limit int default 40,
+  messages_per_round int default 10,
+  rounds_per_day int default 4,
+  workday_start_hour int default 10,
+  min_hours_between_days int default 24,
+
+  min_msg_delay_sec int default 5,
+  max_msg_delay_sec int default 15,
+  min_round_pause_min int default 50,
+  max_round_pause_min int default 70,
+  typing_min_ms int default 80,
+  typing_max_ms int default 220,
+
+  last_workday_start_at timestamptz,
+  rounds_completed_today int default 0,
+  messages_in_current_round int default 0,
+  sent_today int default 0,
+
+  use_business boolean default false,
+  is_paused boolean default false,
+  updated_at timestamptz default now()
+);
+
+-- 5. Atomic claim RPC (prevents duplicate sends across phones) ---------------
+create or replace function public.claim_next_recipient(p_device_id text)
+returns setof public.recipients
+language plpgsql security definer as $$
+begin
+  return query
+  update public.recipients r
+  set status = 'processing',
+      device_id = p_device_id,
+      updated_at = now()
+  where r.id = (
+    select id from public.recipients
+    where status = 'pending'
+    order by created_at asc
+    limit 1
+    for update skip locked
+  )
+  returning *;
+end;
+$$;
+
+-- Allow PostgREST / anon key to call the RPC from the Android app
+grant execute on function public.claim_next_recipient(text) to anon, authenticated;
+
+-- 6. Basic RLS (relax for trusted private use; tighten before exposing to the internet)
+alter table public.recipients enable row level security;
+alter table public.message_variations enable row level security;
+alter table public.send_logs enable row level security;
+alter table public.device_settings enable row level security;
+
+-- For private single-user use: allow anon to read/write. Replace with stricter policies if needed.
+create policy "anon all recipients" on public.recipients for all using (true) with check (true);
+create policy "anon all variations" on public.message_variations for all using (true) with check (true);
+create policy "anon all send_logs" on public.send_logs for all using (true) with check (true);
+create policy "anon all device_settings" on public.device_settings for all using (true) with check (true);
+
+-- --- SECTION B: Seed 30 message variations (one-time) ---------------------------
+
+INSERT INTO public.message_variations (name, text) VALUES
+('Var 01', E'היי, שמי רועי.\n ראיתי את מספר הטלפון שלך באינטרנט.\n אני מחפש עסקים עבור תלמידים שלנו שסיימו קורס בבניית אתרים, כדי לבנות להם אתר / דף נחיתה / חנות דיגיטלית ולשווק בגוגל ללא עלות כחלק מתיק העבודות שלהם.\nזה רלוונטי לך? או שיש לך כבר אתר? 🙂'),
+('Var 02', E'שלום, רועי כאן 🙂\n נתקלתי בפרטים שלך אונליין.\n אנחנו מחפשים עסקים עבור בוגרי קורס בניית אתרים, לצורך הקמת אתר, דף נחיתה או חנות אינטרנטית + קידום בגוגל בחינם כחלק מניסיון ותיק עבודות.\nיכול להתאים לך?'),
+('Var 03', E'היי, שמי רועי.\n מצאתי את העסק שלך באינטרנט.\n יש לנו תלמידים שסיימו הכשרה מקצועית בבניית אתרים ומחפשים עסקים לבנות עבורם אתר / דף נחיתה / חנות דיגיטלית ולשווק בגוגל – ללא עלות.\nזה מעניין אותך?'),
+('Var 04', E'שלום 🙂 שמי רועי.\n ראיתי את מספר הטלפון שלך ברשת.\n אנחנו עובדים עם תלמידים שסיימו קורס בבניית אתרים, ומחפשים עסקים שירצו אתר, דף נחיתה או חנות אונליין + שיווק בגוגל בחינם לתיק עבודות.\nיש לך כבר אתר פעיל?'),
+('Var 05', E'היי, רועי כאן.\n ראיתי את הפרטים שלך באינטרנט.\n אני מחפש עסקים עבור תלמידים שסיימו לימודי בניית אתרים, כדי להקים להם אתר / דף נחיתה / חנות דיגיטלית ולקדם אותם בגוגל ללא תשלום.\nרלוונטי עבורך?'),
+('Var 06', E'שלום, שמי רועי 🙂\n נתקלתי בעסק שלך אונליין.\n אנחנו מחפשים עסקים לתלמידים שסיימו קורס בבניית אתרים, לצורך בניית אתר מקצועי / דף נחיתה / חנות דיגיטלית + קידום בגוגל ללא עלות.\nזה משהו שיכול לעניין אותך?'),
+('Var 07', E'היי, רועי כאן.\n ראיתי את מספר הטלפון שלך באינטרנט.\n יש לנו בוגרי קורס בבניית אתרים שמחפשים עסקים עבור תיק עבודות, כולל הקמת אתר / דף נחיתה / חנות אינטרנטית ושיווק בגוגל בחינם.\nיש לך כבר פתרון כזה?'),
+('Var 08', E'שלום 🙂\n שמי רועי, וראיתי את העסק שלך ברשת.\n אנחנו מציעים לעסקים בניית אתר / דף נחיתה / חנות דיגיטלית + קידום בגוגל ללא עלות, דרך תלמידים שסיימו הכשרה מקצועית.\nיכול להיות רלוונטי?'),
+('Var 09', E'היי, שמי רועי.\n מצאתי את פרטי העסק שלך אונליין.\n אני מחפש עסקים עבור תלמידים שסיימו קורס בבניית אתרים, במטרה לבנות אתר / דף נחיתה / חנות דיגיטלית ולשווק בגוגל בחינם לתיק עבודות.\nזה מתאים לך?'),
+('Var 10', E'שלום, רועי כאן 🙂\n ראיתי את מספר הטלפון שלך באינטרנט.\n יש לנו תלמידים שסיימו קורס בבניית אתרים ומחפשים עסקים לבנות עבורם אתר / דף נחיתה / חנות אונליין ולסייע גם בקידום בגוגל – ללא עלות.\nרלוונטי?'),
+('Var 11', E'היי, שמי רועי.\n ראיתי את מספר הטלפון שלך באינטרנט.\n אנחנו מחפשים עסקים עבור תלמידים שסיימו קורס בבניית אתרים, כדי לבנות להם אתר / דף נחיתה / חנות דיגיטלית ולשווק בגוגל ללא עלות כחלק מתיק העבודות שלהם.\nזה רלוונטי לך? 🙂'),
+('Var 12', E'שלום, רועי כאן 🙂\n מצאתי את העסק שלך אונליין.\n יש לנו בוגרי קורס בבניית אתרים שמחפשים עסקים להקים עבורם אתר מקצועי, דף נחיתה או חנות אונליין + קידום בגוגל בחינם לתיק עבודות.\nיכול לעניין אותך?'),
+('Var 13', E'היי, שמי רועי.\n נתקלתי בפרטי העסק שלך באינטרנט.\n אנחנו עובדים עם תלמידים שסיימו הכשרה בבניית אתרים, ומחפשים עסקים לצורך בניית אתר / דף נחיתה / חנות דיגיטלית ושיווק בגוגל – ללא תשלום.\nיש לך כבר אתר?'),
+('Var 14', E'שלום 🙂 שמי רועי.\n ראיתי את מספר הטלפון שלך ברשת.\n אני מחפש עסקים עבור בוגרי קורס בבניית אתרים, כדי להקים להם אתר / דף נחיתה / חנות אינטרנטית ולקדם בגוגל בחינם כחלק מהניסיון המעשי שלהם.\nרלוונטי עבורך?'),
+('Var 15', E'היי, רועי כאן.\n מצאתי את העסק שלך באינטרנט.\n יש לנו תלמידים שסיימו קורס בבניית אתרים ומחפשים עסקים לבנות עבורם אתר / דף נחיתה / חנות דיגיטלית + שיווק בגוגל ללא עלות לתיק עבודות.\nזה יכול להתאים לך?'),
+('Var 16', E'שלום, שמי רועי 🙂\n ראיתי את הפרטים שלך אונליין.\n אנחנו מחפשים עסקים עבור תלמידים שסיימו לימודי בניית אתרים, לצורך הקמת אתר / דף נחיתה / חנות דיגיטלית וקידום ראשוני בגוגל – בחינם.\nיש עניין?'),
+('Var 17', E'היי, שמי רועי.\n ראיתי את מספר הטלפון שלך באינטרנט.\n אנחנו מציעים לעסקים בניית אתר / דף נחיתה / חנות אונליין דרך תלמידים שסיימו קורס מקצועי, כולל שיווק בגוגל ללא עלות כחלק מתיק עבודות.\nזה משהו שיכול לעניין אותך?'),
+('Var 18', E'שלום 🙂 רועי כאן.\n מצאתי את העסק שלך ברשת.\n יש לנו בוגרי קורס בבניית אתרים שמחפשים עסקים לצורך בניית אתר / דף נחיתה / חנות אינטרנטית + קידום בגוגל בחינם.\nיש לך כבר אתר פעיל?'),
+('Var 19', E'היי, שמי רועי.\n נתקלתי בפרטים שלך אונליין.\n אני מחפש עסקים עבור תלמידים שסיימו הכשרה בבניית אתרים, כדי לבנות להם אתר מקצועי / דף נחיתה / חנות דיגיטלית ולשווק אותו בגוגל ללא תשלום.\nרלוונטי לך?'),
+('Var 20', E'שלום, רועי כאן 🙂\n ראיתי את מספר הטלפון שלך באינטרנט.\n אנחנו עובדים עם תלמידים שסיימו קורס בבניית אתרים ומחפשים עסקים לבנות עבורם אתר / דף נחיתה / חנות אונליין + קידום בגוגל בחינם כחלק מניסיון מעשי.\nיכול להתאים?'),
+('Var 21', E'היי 🙂 שמי רועי.\n מצאתי את העסק שלך ברשת.\n יש לנו תלמידים שסיימו לימודי בניית אתרים ומחפשים עסקים לבניית אתר / דף נחיתה / חנות דיגיטלית ולשווק אותם בגוגל – ללא עלות.\nזה רלוונטי?'),
+('Var 22', E'שלום, שמי רועי.\n ראיתי את מספר הטלפון שלך אונליין.\n אנחנו מחפשים עסקים עבור בוגרי קורס מקצועי בבניית אתרים, לצורך הקמת אתר / דף נחיתה / חנות אינטרנטית וקידום בגוגל בחינם לתיק עבודות.\nיש לך כבר פתרון כזה?'),
+('Var 23', E'היי, רועי כאן 🙂\n נתקלתי בפרטי העסק שלך באינטרנט.\n יש לנו תלמידים שסיימו קורס בבניית אתרים ומחפשים עסקים לבנות עבורם אתר / דף נחיתה / חנות דיגיטלית + שיווק בגוגל ללא עלות.\nמעניין אותך?'),
+('Var 24', E'שלום 🙂\n שמי רועי, וראיתי את העסק שלך ברשת.\n אנחנו עובדים עם בוגרי קורס בבניית אתרים שמחפשים עסקים להקמת אתר / דף נחיתה / חנות אונליין כולל קידום בגוגל בחינם.\nזה משהו שיכול להתאים?'),
+('Var 25', E'היי, שמי רועי.\n ראיתי את מספר הטלפון שלך באינטרנט.\n אני מחפש עסקים עבור תלמידים שסיימו הכשרה בבניית אתרים, כדי לבנות להם אתר / דף נחיתה / חנות דיגיטלית ולקדם בגוגל – ללא תשלום.\nרלוונטי?'),
+('Var 26', E'שלום, רועי כאן 🙂\n מצאתי את העסק שלך אונליין.\n יש לנו בוגרי קורס בבניית אתרים שמחפשים עסקים לבניית אתר / דף נחיתה / חנות אינטרנטית + שיווק בגוגל בחינם כחלק מתיק עבודות.\nיש לך כבר אתר?'),
+('Var 27', E'היי 🙂 שמי רועי.\n נתקלתי בפרטי העסק שלך ברשת.\n אנחנו מחפשים עסקים עבור תלמידים שסיימו קורס מקצועי, לצורך הקמת אתר / דף נחיתה / חנות דיגיטלית וקידום בגוגל ללא עלות.\nזה רלוונטי לך?'),
+('Var 28', E'שלום, שמי רועי.\n ראיתי את מספר הטלפון שלך באינטרנט.\n יש לנו תלמידים שסיימו לימודי בניית אתרים ומחפשים עסקים לצורך בניית אתר / דף נחיתה / חנות דיגיטלית + שיווק בגוגל בחינם.\nיכול לעניין אותך?'),
+('Var 29', E'היי, רועי כאן 🙂\n מצאתי את העסק שלך אונליין.\n אנחנו עובדים עם בוגרי קורס בבניית אתרים שמחפשים עסקים לבניית אתר מקצועי / דף נחיתה / חנות אינטרנטית ולשווק בגוגל – ללא תשלום.\nיש עניין?'),
+('Var 30', E'שלום 🙂 שמי רועי.\n ראיתי את מספר הטלפון שלך ברשת.\n אני מחפש עסקים עבור תלמידים שסיימו קורס בבניית אתרים, כדי לבנות להם אתר / דף נחיתה / חנות דיגיטלית ולשווק בגוגל בחינם כחלק מתיק העבודות שלהם.\nזה יכול להתאים לך? או שיש לך כבר אתר? 🙂');
+
+-- --- SECTION C: Sample recipients (replace phones or delete this block) -----------
+
+INSERT INTO public.recipients (phone, status) VALUES
+  ('972501234567','pending'),
+  ('972502345678','pending'),
+  ('972503456789','pending');
