@@ -1,0 +1,20 @@
+{
+    "name": "whatsapp-outreach-12-factor-agent",
+    "version": "0.1.0",
+    "private": true,
+    "scripts": {
+        "dev": "tsx src/index.ts",
+        "start:outreach": "tsx src/server.ts",
+        "build": "tsc --noEmit",
+        "check": "tsc --noEmit"
+    },
+    "dependencies": {
+        "express": "^5.1.0",
+        "tsx": "^4.15.0",
+        "typescript": "^5.0.0"
+    },
+    "devDependencies": {
+        "@types/express": "^5.0.1",
+        "@types/node": "^20.0.0"
+    }
+}

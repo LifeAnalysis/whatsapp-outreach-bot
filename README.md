@@ -40,18 +40,37 @@ Most WhatsApp "bots" are fragile scripts or cloud APIs that get blocked quickly.
 
 ```
 ┌─────────────────────────────────────┐      ┌──────────────────────┐
-│  WhatsAppSenderForegroundService    │◄────►│      Supabase        │
-│  schedule → claim → send → log      │      │  recipients          │
-└──────────────┬──────────────────────┘      │  message_variations  │
-               │                              │  send_logs           │
-               ▼                              │  device_settings     │
+│  Agent Server (TypeScript)          │      │      Supabase        │
+│  Campaign management & Approval     │◄────►│  recipients          │
+└──────────────────┬──────────────────┘      │  message_variations  │
+                   │                         │  send_logs           │
+                   ▼                         │  device_settings     │
 ┌─────────────────────────────────────┐      │  claim_next_recipient│
-│  WhatsAppAccessibilityService       │      └──────────────────────┘
+│  WhatsAppSenderForegroundService    │◄────►└──────────────────────┘
+│  schedule → claim → send → log      │
+└──────────────┬──────────────────────┘
+               │
+               ▼
+┌─────────────────────────────────────┐
+│  WhatsAppAccessibilityService       │
 │  open chat → paste → tap Send       │
 └─────────────────────────────────────┘
 ```
 
-**Stack:** Kotlin · Jetpack Compose · Coroutines · Supabase (PostgREST) · Accessibility Service
+**Stack:** Kotlin · Jetpack Compose · TypeScript · Express · Supabase (PostgREST) · Accessibility Service
+
+---
+
+## Agent Server
+
+The project now includes a **12-Factor Agent** server that manages the higher-level outreach logic:
+
+- **Campaign Management:** Group recipients and message variations into threads.
+- **Human-in-the-Loop:** Optional approval step before any messages are queued.
+- **Normalization:** Automatically cleans phone numbers for the Android worker.
+- **Stateless Reducer:** Uses an event-log pattern for reliable state management.
+
+See [agent-server/README.md](agent-server/README.md) for setup and API details.
 
 ---
 
@@ -169,6 +188,11 @@ app/src/main/java/com/whatsapp/sender/
 ├── ui/                  # Compose screens and ViewModels
 ├── WhatsAppSenderForegroundService.kt   # Main orchestration loop
 └── WhatsAppAccessibilityService.kt      # Paste + send via accessibility
+
+agent-server/            # 12-Factor Agent orchestration (TypeScript)
+├── src/agent.ts         # Campaign logic and event log
+├── src/server.ts        # Express API and routes
+└── baml_src/            # Prompt engineering for LLM steps
 
 supabase/
 ├── schema.sql           # Full database setup (run once)
