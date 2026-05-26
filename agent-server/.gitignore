@@ -1,0 +1,5 @@
+baml_client/
+node_modules/
+.threads/
+.outreach-threads/
+tsconfig.tsbuildinfo
