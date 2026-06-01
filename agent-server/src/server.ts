@@ -1,6 +1,6 @@
 import express, { Request, Response } from "express";
 import path from "path";
-import { OUTREACH_AGENTS } from "./agent-registry";
+import { OUTREACH_AGENTS, PHONE_NATIVE_EXECUTION_CONTRACT } from "./agent-registry";
 import {
   applyCampaignApproval,
   createThreadFromCampaign,
@@ -8,12 +8,19 @@ import {
 } from "./agent";
 import { OpenRouterReplyClient } from "./openrouter";
 import {
+  addConversationNote,
   approveDraft,
+  createCannedResponse,
+  createManualDraft,
   draftLatestReply,
   getConversationDetail,
+  listCannedResponses,
   recordInboundAndMaybeDraft,
+  recordCannedResponseUse,
   rejectDraft,
   replyDashboardStats,
+  updateCannedResponse,
+  upsertConversationProfile,
 } from "./reply-agents";
 import { FileSystemThreadStore } from "./state";
 import { SupabaseGateway } from "./supabase";
@@ -42,6 +49,7 @@ app.get("/api/outreach/health", (_req: Request, res: Response) => {
 
 app.get("/api/agents", (_req: Request, res: Response) => {
   res.json({
+    execution_contract: PHONE_NATIVE_EXECUTION_CONTRACT,
     agents: OUTREACH_AGENTS,
     openrouter: {
       configured: llm.configured(),
@@ -146,9 +154,33 @@ app.get("/api/conversations/:id", async (req: Request, res: Response) => {
   }
 });
 
+app.patch("/api/conversations/:id/profile", async (req: Request, res: Response) => {
+  try {
+    res.json(await upsertConversationProfile(req.params.id, req.body || {}, gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/conversations/:id/notes", async (req: Request, res: Response) => {
+  try {
+    res.status(201).json(await addConversationNote(req.params.id, req.body?.body, gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
 app.post("/api/conversations/:id/draft", async (req: Request, res: Response) => {
   try {
     res.status(201).json(await draftLatestReply(req.params.id, gateway, llm));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/conversations/:id/manual-draft", async (req: Request, res: Response) => {
+  try {
+    res.status(201).json(await createManualDraft(req.params.id, req.body || {}, gateway));
   } catch (error) {
     respondError(res, error);
   }
@@ -178,6 +210,39 @@ app.post("/api/drafts/:id/reject", async (req: Request, res: Response) => {
         typeof req.body?.comment === "string" ? req.body.comment : undefined,
       ),
     );
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/canned-responses", async (_req: Request, res: Response) => {
+  try {
+    res.json(await listCannedResponses(gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/canned-responses", async (req: Request, res: Response) => {
+  try {
+    res.status(201).json(await createCannedResponse(req.body || {}, gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.patch("/api/canned-responses/:id", async (req: Request, res: Response) => {
+  try {
+    res.json(await updateCannedResponse(req.params.id, req.body || {}, gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/canned-responses/:id/use", async (req: Request, res: Response) => {
+  try {
+    await recordCannedResponseUse(req.params.id, gateway);
+    res.json({ status: "ok" });
   } catch (error) {
     respondError(res, error);
   }

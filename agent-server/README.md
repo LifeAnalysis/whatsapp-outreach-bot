@@ -7,6 +7,11 @@ The server does not automate WhatsApp directly. It owns campaign state, approval
 and queueing. The Android app remains the only worker that opens WhatsApp, pastes
 messages, clicks send, and writes send logs.
 
+No fully automated send pipeline is allowed. Agents can classify, draft, route,
+and audit, but real outbound rows reach Android only after a human approval
+action. This is intentional: the product's anti-blocking posture depends on
+real phones, human pacing, and review gates.
+
 ## Topology
 
 - State owner: Supabase tables from `../../../../supabase/schema.sql`
@@ -63,6 +68,8 @@ The Android app then claims rows through `claim_next_recipient` exactly as befor
 ## Safety Rails
 
 - Campaigns require human approval by default.
+- Campaigns and replies require human approval before any Android phone can
+  claim them for real sending.
 - Phone numbers are normalized to digits only before enqueueing.
 - Campaign size is capped at 500 recipients.
 - `dry_run: true` validates and records a thread without writing Supabase rows.

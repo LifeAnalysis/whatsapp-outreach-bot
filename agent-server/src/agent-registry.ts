@@ -20,6 +20,9 @@ export type OutreachAgentSpec = {
   usesOpenRouter: boolean;
 };
 
+export const PHONE_NATIVE_EXECUTION_CONTRACT =
+  "This product uses real Android phones as the only WhatsApp sender. Agents must never call Meta/WhatsApp Cloud APIs, never mark messages sent, and never bypass human approval. Agents may classify, draft, update Supabase state, or queue exact text only after a human approval action.";
+
 export const OUTREACH_AGENTS: OutreachAgentSpec[] = [
   {
     name: "InboxAgent",
@@ -79,14 +82,14 @@ export const OUTREACH_AGENTS: OutreachAgentSpec[] = [
   },
   {
     name: "ApprovalAgent",
-    purpose: "Create and resolve human review tasks.",
+    purpose: "Create and resolve human review tasks before any real phone can send.",
     owns: "approval_tasks",
     output: "approval state",
     usesOpenRouter: false,
   },
   {
     name: "QueueAgent",
-    purpose: "Queue only approved reply text for the Android executor.",
+    purpose: "Queue only human-approved reply text for the Android executor.",
     owns: "outbound_messages",
     output: "pending outbound message",
     usesOpenRouter: false,

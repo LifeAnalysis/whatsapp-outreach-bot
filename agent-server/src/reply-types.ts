@@ -76,6 +76,35 @@ export type AgentEvent = {
   created_at?: string | null;
 };
 
+export type ContactProfile = {
+  phone: string;
+  display_name?: string | null;
+  tags: string[];
+  metadata: Record<string, unknown>;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type ConversationNote = {
+  id: string;
+  conversation_id: string;
+  body: string;
+  created_by: string;
+  created_at?: string | null;
+};
+
+export type CannedResponse = {
+  id: string;
+  name: string;
+  shortcut?: string | null;
+  category?: string | null;
+  body: string;
+  usage_count: number;
+  is_active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
 export type InboundInput = {
   phone: string;
   message?: string;
@@ -105,9 +134,11 @@ export type AgentDecision = {
 
 export type ConversationDetail = {
   conversation: Conversation;
+  profile?: ContactProfile | null;
   inbound_messages: InboundMessage[];
   reply_drafts: ReplyDraft[];
   outbound_messages: OutboundMessage[];
   approval_tasks: ApprovalTask[];
   agent_events: AgentEvent[];
+  notes: ConversationNote[];
 };

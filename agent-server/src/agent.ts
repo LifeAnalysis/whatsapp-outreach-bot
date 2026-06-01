@@ -174,7 +174,9 @@ function buildCampaign(input: CampaignInput): Campaign {
     name: (input.name || "WhatsApp outreach").trim(),
     recipients: dedupedRecipients,
     messageVariations: cleanVariants,
-    requireApproval: input.require_approval !== false,
+    // Anti-blocking guardrail: real sends always need human approval before
+    // rows are written for Android phones to claim.
+    requireApproval: true,
     dryRun: input.dry_run === true,
     createdAt: nowIso(),
   };

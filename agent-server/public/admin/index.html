@@ -9,69 +9,159 @@
   <body>
     <header class="topbar">
       <div>
-        <h1>Outreach Console</h1>
+        <h1>Outreach Operator</h1>
         <p id="health">Checking server...</p>
       </div>
-      <button id="refresh">Refresh</button>
+      <div class="top-actions">
+        <span class="system-pill">Android phones send every approved message</span>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
     </header>
 
     <main>
       <section class="stats" id="stats"></section>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Agents</h2>
-        </div>
-        <div id="agents" class="agents"></div>
+      <section class="workspace">
+        <aside class="panel queue-panel">
+          <div class="panel-head">
+            <h2>Conversations</h2>
+            <select id="status-filter" aria-label="Filter conversations">
+              <option value="">All</option>
+              <option value="needs_reply">Needs reply</option>
+              <option value="waiting_approval">Waiting approval</option>
+              <option value="queued">Queued</option>
+              <option value="open">Open</option>
+              <option value="suppressed">Suppressed</option>
+            </select>
+          </div>
+          <div id="conversations" class="list queue-list" aria-live="polite"></div>
+        </aside>
+
+        <section class="panel thread-panel">
+          <div class="panel-head">
+            <h2>Selected Conversation</h2>
+            <button id="redraft" class="secondary" type="button" disabled>Draft from latest inbound</button>
+          </div>
+          <div id="conversation-detail" class="detail empty">Select a conversation.</div>
+        </section>
+
+        <aside class="panel side-panel">
+          <div class="panel-head">
+            <h2>Operator Tools</h2>
+          </div>
+          <div class="tool-scroll">
+            <form id="profile-form" class="form">
+              <h3>Profile</h3>
+              <label>
+                Display name
+                <input name="display_name" autocomplete="name" placeholder="Ari" />
+              </label>
+              <label>
+                Tags
+                <input name="tags" placeholder="interested, founder, follow-up" />
+              </label>
+              <button type="submit" class="secondary" disabled>Save profile</button>
+            </form>
+
+            <form id="note-form" class="form">
+              <h3>Note</h3>
+              <label>
+                Add note
+                <textarea name="body" rows="3" placeholder="Needs pricing follow-up."></textarea>
+              </label>
+              <button type="submit" class="secondary" disabled>Add note</button>
+            </form>
+
+            <form id="manual-draft-form" class="form">
+              <h3>Draft Reply</h3>
+              <label>
+                Message
+                <textarea name="body" rows="5" placeholder="Use a canned reply or write exact approved text."></textarea>
+              </label>
+              <label>
+                Intent
+                <select name="classification">
+                  <option value="interested">Interested</option>
+                  <option value="question">Question</option>
+                  <option value="objection">Objection</option>
+                  <option value="unclear">Unclear</option>
+                  <option value="angry">Angry</option>
+                  <option value="unsubscribe">Unsubscribe</option>
+                </select>
+              </label>
+              <button type="submit" disabled>Create approval draft</button>
+            </form>
+
+            <section class="tool-section">
+              <div class="section-head">
+                <h3>Canned Replies</h3>
+                <button id="toggle-canned-form" class="secondary" type="button">New</button>
+              </div>
+              <form id="canned-form" class="form compact hidden">
+                <label>
+                  Name
+                  <input name="name" autocomplete="off" placeholder="Pricing follow-up" />
+                </label>
+                <label>
+                  Shortcut
+                  <input name="shortcut" autocomplete="off" placeholder="/pricing" />
+                </label>
+                <label>
+                  Category
+                  <input name="category" autocomplete="off" placeholder="Sales" />
+                </label>
+                <label>
+                  Body
+                  <textarea name="body" rows="4" placeholder="Hi {{contact_name}}, happy to send details."></textarea>
+                </label>
+                <button type="submit">Save canned reply</button>
+              </form>
+              <div id="canned-responses" class="list compact-list"></div>
+            </section>
+          </div>
+        </aside>
       </section>
 
-      <section class="grid">
-        <div class="panel">
+      <section class="grid bottom-grid">
+        <section class="panel">
           <div class="panel-head">
             <h2>Inbound Test</h2>
           </div>
-          <form id="inbound-form" class="form">
+          <form id="inbound-form" class="form inline-form">
             <label>
               Phone
-              <input name="phone" placeholder="+14155550101" required />
+              <input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+14155550101" required />
             </label>
             <label>
               Message
-              <textarea name="body" rows="4" placeholder="Hey, tell me more." required></textarea>
+              <textarea name="body" rows="3" placeholder="Hey, tell me more." required></textarea>
             </label>
             <button type="submit">Record + Draft</button>
           </form>
-        </div>
+        </section>
 
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Conversations</h2>
-          </div>
-          <div id="conversations" class="list"></div>
-        </div>
-      </section>
-
-      <section class="grid wide">
-        <div class="panel">
-          <div class="panel-head">
-            <h2>Selected Conversation</h2>
-          </div>
-          <div id="conversation-detail" class="detail empty">Select a conversation.</div>
-        </div>
-
-        <div class="panel">
+        <section class="panel">
           <div class="panel-head">
             <h2>Outbound Queue</h2>
           </div>
           <div id="outbound" class="list"></div>
-        </div>
+        </section>
       </section>
 
-      <section class="panel">
-        <div class="panel-head">
-          <h2>Agent Events</h2>
-        </div>
-        <div id="events" class="events"></div>
+      <section class="grid bottom-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Agents</h2>
+          </div>
+          <div id="agents" class="agents"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Agent Events</h2>
+          </div>
+          <div id="events" class="events"></div>
+        </section>
       </section>
     </main>
 

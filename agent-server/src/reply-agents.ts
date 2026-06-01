@@ -3,8 +3,11 @@ import {
   AgentDecision,
   AgentEvent,
   ApprovalTask,
+  CannedResponse,
+  ContactProfile,
   Conversation,
   ConversationDetail,
+  ConversationNote,
   InboundInput,
   InboundMessage,
   OutboundMessage,
@@ -115,17 +118,9 @@ export async function draftLatestReply(
     });
   }
 
-  const previousOutbounds = await gateway.countTable(
-    "outbound_messages",
-    `conversation_id=eq.${encodeURIComponent(conversation.id)}`,
-  );
-  const firstReplyRequiresApproval = previousOutbounds === 0;
-  const requiresApproval =
-    decision.requires_approval ||
-    firstReplyRequiresApproval ||
-    decision.classification === "unsubscribe" ||
-    decision.risk_level !== "low";
-  const status = requiresApproval ? "pending_approval" : "approved";
+  // Anti-blocking guardrail: agents may draft and classify, but every outbound
+  // reply needs a human approval before it reaches the Android phone queue.
+  const status = "pending_approval";
 
   const [draft] = await gateway.insertRows<ReplyDraft>("/rest/v1/reply_drafts", {
     conversation_id: conversation.id,
@@ -133,9 +128,7 @@ export async function draftLatestReply(
     body: decision.draft,
     classification: decision.classification,
     risk_level: decision.risk_level,
-    risk_reason: firstReplyRequiresApproval
-      ? `${decision.risk_reason}; first AI reply requires approval`
-      : decision.risk_reason,
+    risk_reason: decision.risk_reason,
     status,
     model: modelDecision.model,
   });
@@ -143,23 +136,19 @@ export async function draftLatestReply(
 
   let approvalTask: ApprovalTask | undefined;
   let outbound: OutboundMessage | undefined;
-  if (requiresApproval || decision.classification === "unsubscribe") {
-    [approvalTask] = await gateway.insertRows<ApprovalTask>("/rest/v1/approval_tasks", {
-      draft_id: draft.id,
-      status: "pending",
-      reason: draft.risk_reason,
-    });
-    await updateConversationStatus(conversation.id, "waiting_approval", gateway);
-    await recordAgentEvent(gateway, {
-      conversation_id: conversation.id,
-      actor: "ApprovalAgent",
-      event_type: "approval_required",
-      input: { draft_id: draft.id },
-      output: { reason: draft.risk_reason },
-    });
-  } else {
-    outbound = await queueDraft(draft.id, gateway);
-  }
+  [approvalTask] = await gateway.insertRows<ApprovalTask>("/rest/v1/approval_tasks", {
+    draft_id: draft.id,
+    status: "pending",
+    reason: draft.risk_reason,
+  });
+  await updateConversationStatus(conversation.id, "waiting_approval", gateway);
+  await recordAgentEvent(gateway, {
+    conversation_id: conversation.id,
+    actor: "ApprovalAgent",
+    event_type: "approval_required",
+    input: { draft_id: draft.id },
+    output: { reason: draft.risk_reason, human_gate: "required_for_every_reply" },
+  });
 
   return {
     conversation,
@@ -234,12 +223,17 @@ export async function getConversationDetail(
   const conversation = await getConversation(conversationId, gateway);
   const encoded = encodeURIComponent(conversationId);
   const [
+    profiles,
     inboundMessages,
     replyDrafts,
     outboundMessages,
     approvalTasks,
     agentEvents,
+    notes,
   ] = await Promise.all([
+    gateway.selectRows<ContactProfile>(
+      `/rest/v1/contact_profiles?phone=eq.${encodeURIComponent(conversation.phone)}&limit=1`,
+    ),
     gateway.selectRows<InboundMessage>(
       `/rest/v1/inbound_messages?conversation_id=eq.${encoded}&order=received_at.asc`,
     ),
@@ -255,16 +249,196 @@ export async function getConversationDetail(
     gateway.selectRows<AgentEvent>(
       `/rest/v1/agent_events?conversation_id=eq.${encoded}&order=created_at.asc`,
     ),
+    gateway.selectRows<ConversationNote>(
+      `/rest/v1/conversation_notes?conversation_id=eq.${encoded}&order=created_at.desc`,
+    ),
   ]);
 
   return {
     conversation,
+    profile: profiles[0] || null,
     inbound_messages: inboundMessages,
     reply_drafts: replyDrafts,
     outbound_messages: outboundMessages,
     approval_tasks: approvalTasks,
     agent_events: agentEvents,
+    notes,
   };
+}
+
+export async function upsertConversationProfile(
+  conversationId: string,
+  input: {
+    display_name?: unknown;
+    tags?: unknown;
+    metadata?: unknown;
+  },
+  gateway: SupabaseGateway,
+): Promise<ContactProfile> {
+  const conversation = await getConversation(conversationId, gateway);
+  const existing = await gateway.selectRows<ContactProfile>(
+    `/rest/v1/contact_profiles?phone=eq.${encodeURIComponent(conversation.phone)}&limit=1`,
+  );
+  const previous = existing[0];
+  const tags =
+    Array.isArray(input.tags)
+      ? input.tags.map((tag) => String(tag).trim()).filter(Boolean).slice(0, 20)
+      : previous?.tags || [];
+  const metadata =
+    input.metadata && typeof input.metadata === "object" && !Array.isArray(input.metadata)
+      ? (input.metadata as Record<string, unknown>)
+      : previous?.metadata || {};
+  const displayName =
+    typeof input.display_name === "string" ? input.display_name.trim().slice(0, 120) : previous?.display_name || null;
+
+  const [profile] = await gateway.upsertRows<ContactProfile>(
+    "/rest/v1/contact_profiles?on_conflict=phone",
+    {
+      phone: conversation.phone,
+      display_name: displayName || null,
+      tags,
+      metadata,
+      updated_at: new Date().toISOString(),
+    },
+  );
+  if (!profile) throw new Error("Failed to save contact profile");
+  await recordAgentEvent(gateway, {
+    conversation_id: conversation.id,
+    actor: "ContextAgent",
+    event_type: "profile_updated",
+    input: { display_name: displayName, tags, metadata },
+    output: profile,
+  });
+  return profile;
+}
+
+export async function addConversationNote(
+  conversationId: string,
+  body: unknown,
+  gateway: SupabaseGateway,
+): Promise<ConversationNote> {
+  const conversation = await getConversation(conversationId, gateway);
+  const text = typeof body === "string" ? body.trim() : "";
+  if (!text) throw new Error("Note body is required");
+  const [note] = await gateway.insertRows<ConversationNote>("/rest/v1/conversation_notes", {
+    conversation_id: conversation.id,
+    body: text.slice(0, 4000),
+    created_by: "operator",
+  });
+  if (!note) throw new Error("Failed to save note");
+  await recordAgentEvent(gateway, {
+    conversation_id: conversation.id,
+    actor: "AuditAgent",
+    event_type: "operator_note_added",
+    input: { body: text },
+    output: note,
+  });
+  return note;
+}
+
+export async function createManualDraft(
+  conversationId: string,
+  input: {
+    body?: unknown;
+    classification?: unknown;
+    risk_level?: unknown;
+    risk_reason?: unknown;
+  },
+  gateway: SupabaseGateway,
+): Promise<{ draft: ReplyDraft; approval_task: ApprovalTask }> {
+  const conversation = await getConversation(conversationId, gateway);
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  if (!body) throw new Error("Draft body is required");
+  const classification = asReplyClassification(input.classification);
+  const riskLevel = asRiskLevel(input.risk_level);
+  const riskReason =
+    typeof input.risk_reason === "string" && input.risk_reason.trim()
+      ? input.risk_reason.trim().slice(0, 500)
+      : "operator-created draft requires approval";
+
+  const [draft] = await gateway.insertRows<ReplyDraft>("/rest/v1/reply_drafts", {
+    conversation_id: conversation.id,
+    body,
+    classification,
+    risk_level: riskLevel,
+    risk_reason: riskReason,
+    status: "pending_approval",
+    model: "operator",
+  });
+  if (!draft) throw new Error("Failed to create manual draft");
+
+  const [approvalTask] = await gateway.insertRows<ApprovalTask>("/rest/v1/approval_tasks", {
+    draft_id: draft.id,
+    status: "pending",
+    reason: riskReason,
+  });
+  if (!approvalTask) throw new Error("Failed to create approval task");
+
+  await updateConversationStatus(conversation.id, "waiting_approval", gateway);
+  await recordAgentEvent(gateway, {
+    conversation_id: conversation.id,
+    actor: "ApprovalAgent",
+    event_type: "operator_draft_created",
+    input: { body, classification, risk_level: riskLevel },
+    output: { draft_id: draft.id, approval_task_id: approvalTask.id },
+    model: "operator",
+  });
+  return { draft, approval_task: approvalTask };
+}
+
+export async function listCannedResponses(gateway: SupabaseGateway): Promise<CannedResponse[]> {
+  return gateway.selectRows<CannedResponse>(
+    "/rest/v1/canned_responses?order=usage_count.desc&order=name.asc",
+  );
+}
+
+export async function createCannedResponse(
+  input: Record<string, unknown>,
+  gateway: SupabaseGateway,
+): Promise<CannedResponse> {
+  const body = typeof input.body === "string" ? input.body.trim() : "";
+  const name = typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || !body) throw new Error("Canned response name and body are required");
+  const shortcut = typeof input.shortcut === "string" ? cleanShortcut(input.shortcut) : null;
+  const [row] = await gateway.insertRows<CannedResponse>("/rest/v1/canned_responses", {
+    name: name.slice(0, 120),
+    shortcut,
+    category: typeof input.category === "string" ? input.category.trim().slice(0, 80) || null : null,
+    body: body.slice(0, 4000),
+    is_active: input.is_active !== false,
+  });
+  if (!row) throw new Error("Failed to create canned response");
+  return row;
+}
+
+export async function updateCannedResponse(
+  id: string,
+  input: Record<string, unknown>,
+  gateway: SupabaseGateway,
+): Promise<CannedResponse> {
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (typeof input.name === "string") patch.name = input.name.trim().slice(0, 120);
+  if (typeof input.shortcut === "string") patch.shortcut = cleanShortcut(input.shortcut);
+  if (typeof input.category === "string") patch.category = input.category.trim().slice(0, 80) || null;
+  if (typeof input.body === "string") patch.body = input.body.trim().slice(0, 4000);
+  if (typeof input.is_active === "boolean") patch.is_active = input.is_active;
+  const [row] = await gateway.updateRows<CannedResponse>(
+    `/rest/v1/canned_responses?id=eq.${encodeURIComponent(id)}`,
+    patch,
+  );
+  if (!row) throw new Error("Canned response not found");
+  return row;
+}
+
+export async function recordCannedResponseUse(id: string, gateway: SupabaseGateway): Promise<void> {
+  const [row] = await gateway.selectRows<CannedResponse>(
+    `/rest/v1/canned_responses?id=eq.${encodeURIComponent(id)}&limit=1`,
+  );
+  if (!row) throw new Error("Canned response not found");
+  await gateway.updateRows<CannedResponse>(
+    `/rest/v1/canned_responses?id=eq.${encodeURIComponent(id)}`,
+    { usage_count: (row.usage_count || 0) + 1, updated_at: new Date().toISOString() },
+  );
 }
 
 export async function replyDashboardStats(gateway: SupabaseGateway): Promise<Record<string, number>> {
@@ -399,6 +573,30 @@ async function recordAgentEvent(
   await gateway.insertRows<AgentEvent>("/rest/v1/agent_events", event as Record<string, unknown>);
 }
 
-function normalizePhone(phone: string): string {
+export function normalizePhone(phone: string): string {
   return phone.replace(/[^\d]/g, "");
+}
+
+function cleanShortcut(value: string): string | null {
+  const cleaned = value.trim().replace(/^\/+/, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return cleaned || null;
+}
+
+function asReplyClassification(value: unknown): ReplyDraft["classification"] {
+  if (
+    value === "interested" ||
+    value === "objection" ||
+    value === "unsubscribe" ||
+    value === "angry" ||
+    value === "question" ||
+    value === "unclear"
+  ) {
+    return value;
+  }
+  return "interested";
+}
+
+function asRiskLevel(value: unknown): ReplyDraft["risk_level"] {
+  if (value === "low" || value === "medium" || value === "high") return value;
+  return "low";
 }

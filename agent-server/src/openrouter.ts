@@ -35,6 +35,7 @@ export class OpenRouterReplyClient {
         role: "system",
         content:
           "You are the ReplyAgent, ClassifierAgent, and ComplianceAgent for a WhatsApp outreach system. " +
+          "This system sends only through real Android phones after human approval; never claim a message was sent, never bypass approval, and never suggest using WhatsApp Cloud API delivery. " +
           "Return only strict JSON. Keep replies concise, plain, compliant, and human. " +
           "Never invent facts, prices, medical/legal/financial claims, or promises. " +
           "Unsubscribe/stop requests must not get a sales reply. Hostile or risky replies require approval.",

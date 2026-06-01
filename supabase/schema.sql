@@ -218,6 +218,40 @@ create table if not exists public.suppressions (
   created_at timestamptz default now()
 );
 
+create table if not exists public.contact_profiles (
+  phone text primary key,
+  display_name text,
+  tags jsonb not null default '[]'::jsonb,
+  metadata jsonb not null default '{}'::jsonb,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists public.conversation_notes (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  body text not null,
+  created_by text not null default 'operator',
+  created_at timestamptz default now()
+);
+
+create table if not exists public.canned_responses (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  shortcut text,
+  category text,
+  body text not null,
+  usage_count int not null default 0,
+  is_active boolean not null default true,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now(),
+  unique(shortcut)
+);
+
+grant all on public.contact_profiles to anon, authenticated;
+grant all on public.conversation_notes to anon, authenticated;
+grant all on public.canned_responses to anon, authenticated;
+
 drop function if exists public.claim_next_outbound_message(text, text);
 
 create or replace function public.claim_next_outbound_message(
@@ -403,6 +437,9 @@ alter table public.approval_tasks enable row level security;
 alter table public.agent_events enable row level security;
 alter table public.outbound_messages enable row level security;
 alter table public.suppressions enable row level security;
+alter table public.contact_profiles enable row level security;
+alter table public.conversation_notes enable row level security;
+alter table public.canned_responses enable row level security;
 
 do $$ begin
   create policy "anon all recipients" on public.recipients for all using (true) with check (true);
@@ -442,4 +479,13 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   create policy "anon all suppressions" on public.suppressions for all using (true) with check (true);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "anon all contact_profiles" on public.contact_profiles for all using (true) with check (true);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "anon all conversation_notes" on public.conversation_notes for all using (true) with check (true);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  create policy "anon all canned_responses" on public.canned_responses for all using (true) with check (true);
 exception when duplicate_object then null; end $$;
