@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WhatsApp Outreach Console</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <h1>Outreach Console</h1>
+        <p id="health">Checking server...</p>
+      </div>
+      <button id="refresh">Refresh</button>
+    </header>
+
+    <main>
+      <section class="stats" id="stats"></section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Agents</h2>
+        </div>
+        <div id="agents" class="agents"></div>
+      </section>
+
+      <section class="grid">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Inbound Test</h2>
+          </div>
+          <form id="inbound-form" class="form">
+            <label>
+              Phone
+              <input name="phone" placeholder="+14155550101" required />
+            </label>
+            <label>
+              Message
+              <textarea name="body" rows="4" placeholder="Hey, tell me more." required></textarea>
+            </label>
+            <button type="submit">Record + Draft</button>
+          </form>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Conversations</h2>
+          </div>
+          <div id="conversations" class="list"></div>
+        </div>
+      </section>
+
+      <section class="grid wide">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Selected Conversation</h2>
+          </div>
+          <div id="conversation-detail" class="detail empty">Select a conversation.</div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Outbound Queue</h2>
+          </div>
+          <div id="outbound" class="list"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Agent Events</h2>
+        </div>
+        <div id="events" class="events"></div>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

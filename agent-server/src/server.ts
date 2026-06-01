@@ -1,9 +1,20 @@
 import express, { Request, Response } from "express";
+import path from "path";
+import { OUTREACH_AGENTS } from "./agent-registry";
 import {
   applyCampaignApproval,
   createThreadFromCampaign,
   runOutreachThread,
 } from "./agent";
+import { OpenRouterReplyClient } from "./openrouter";
+import {
+  approveDraft,
+  draftLatestReply,
+  getConversationDetail,
+  recordInboundAndMaybeDraft,
+  rejectDraft,
+  replyDashboardStats,
+} from "./reply-agents";
 import { FileSystemThreadStore } from "./state";
 import { SupabaseGateway } from "./supabase";
 import { CampaignInput } from "./types";
@@ -11,16 +22,33 @@ import { CampaignInput } from "./types";
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 app.set("json spaces", 2);
+app.use("/admin", express.static(path.join(process.cwd(), "public", "admin")));
 
 const store = new FileSystemThreadStore();
 const gateway = new SupabaseGateway();
+const llm = new OpenRouterReplyClient();
 
 app.get("/api/outreach/health", (_req: Request, res: Response) => {
   res.json({
     status: "ok",
     supabase_configured: gateway.configured(),
+    openrouter_configured: llm.configured(),
+    reply_model: llm.configured() ? llm.model : "deterministic-fallback",
     queue: "supabase.recipients",
+    reply_queue: "supabase.outbound_messages",
     android_worker: "whatsapp-outreach-bot Android app",
+  });
+});
+
+app.get("/api/agents", (_req: Request, res: Response) => {
+  res.json({
+    agents: OUTREACH_AGENTS,
+    openrouter: {
+      configured: llm.configured(),
+      default_model: llm.model,
+      fallback_model: llm.fallbackModel || null,
+      per_agent_override_env: "OPENROUTER_AGENT_MODELS",
+    },
   });
 });
 
@@ -85,6 +113,105 @@ app.post("/api/outreach/threads/:id/approval", async (req: Request, res: Respons
 app.get("/api/outreach/supabase/stats", async (_req: Request, res: Response) => {
   try {
     res.json(await gateway.dashboardStats());
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/inbound", async (req: Request, res: Response) => {
+  try {
+    const result = await recordInboundAndMaybeDraft(req.body, gateway, llm);
+    res.status(201).json(result);
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/conversations", async (_req: Request, res: Response) => {
+  try {
+    const rows = await gateway.selectRows(
+      "/rest/v1/conversations?order=updated_at.desc&limit=100",
+    );
+    res.json(rows);
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/conversations/:id", async (req: Request, res: Response) => {
+  try {
+    res.json(await getConversationDetail(req.params.id, gateway));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/conversations/:id/draft", async (req: Request, res: Response) => {
+  try {
+    res.status(201).json(await draftLatestReply(req.params.id, gateway, llm));
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/drafts/:id/approve", async (req: Request, res: Response) => {
+  try {
+    res.json(
+      await approveDraft(
+        req.params.id,
+        gateway,
+        typeof req.body?.body === "string" ? req.body.body : undefined,
+        typeof req.body?.comment === "string" ? req.body.comment : undefined,
+      ),
+    );
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.post("/api/drafts/:id/reject", async (req: Request, res: Response) => {
+  try {
+    res.json(
+      await rejectDraft(
+        req.params.id,
+        gateway,
+        typeof req.body?.comment === "string" ? req.body.comment : undefined,
+      ),
+    );
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/messages/outbound", async (_req: Request, res: Response) => {
+  try {
+    res.json(
+      await gateway.selectRows(
+        "/rest/v1/outbound_messages?order=created_at.desc&limit=100",
+      ),
+    );
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/agents/events", async (_req: Request, res: Response) => {
+  try {
+    res.json(
+      await gateway.selectRows("/rest/v1/agent_events?order=created_at.desc&limit=150"),
+    );
+  } catch (error) {
+    respondError(res, error);
+  }
+});
+
+app.get("/api/dashboard/stats", async (_req: Request, res: Response) => {
+  try {
+    const [campaign, replies] = await Promise.all([
+      gateway.dashboardStats().catch(() => ({})),
+      replyDashboardStats(gateway).catch(() => ({})),
+    ]);
+    res.json({ campaign, replies });
   } catch (error) {
     respondError(res, error);
   }

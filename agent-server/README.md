@@ -21,6 +21,8 @@ messages, clicks send, and writes send logs.
 npm install
 SUPABASE_URL="https://YOUR-PROJECT.supabase.co" \
 SUPABASE_ANON_KEY="YOUR-ANON-KEY" \
+OPENROUTER_API_KEY="sk-or-v1-..." \
+OPENROUTER_REPLY_MODEL="deepseek/deepseek-chat" \
 npm run start:outreach
 ```
 
@@ -74,3 +76,59 @@ The Android app then claims rows through `claim_next_recipient` exactly as befor
 - `GET /api/outreach/supabase/stats`
 - `GET /api/outreach/health`
 
+## Reply Agents
+
+The reply layer is a 12-agent orchestration surface. Agents coordinate through
+Supabase rows, not hidden process memory:
+
+1. `InboxAgent` records inbound replies.
+2. `IdentityAgent` binds the phone number to a conversation.
+3. `ConsentAgent` detects unsubscribe/suppression signals.
+4. `ContextAgent` builds a compact conversation history.
+5. `ClassifierAgent` classifies the inbound intent.
+6. `IntentRouterAgent` chooses the next state transition.
+7. `ReplyAgent` drafts a concise response.
+8. `ComplianceAgent` assigns risk and approval reason.
+9. `ApprovalAgent` creates/resolves human review tasks.
+10. `QueueAgent` writes approved replies to `outbound_messages`.
+11. `DeliveryMonitorAgent` watches Android delivery state.
+12. `AuditAgent` writes `agent_events`.
+
+OpenRouter is centralized behind one client. Defaults:
+
+```bash
+OPENROUTER_REPLY_MODEL="deepseek/deepseek-chat"
+OPENROUTER_FALLBACK_MODEL=""
+OPENROUTER_TIMEOUT_MS="30000"
+OPENROUTER_SITE_URL="https://github.com/DeEnabler/whatsapp-outreach-bot"
+OPENROUTER_APP_TITLE="WhatsApp Outreach Bot"
+```
+
+Optional per-agent model routing:
+
+```bash
+OPENROUTER_AGENT_MODELS='{"ReplyAgent":"deepseek/deepseek-chat","ClassifierAgent":"deepseek/deepseek-chat"}'
+```
+
+Reply API:
+
+- `POST /api/inbound` with `{ "phone": "+14155550101", "body": "Tell me more" }`
+- `GET /api/conversations`
+- `GET /api/conversations/:id`
+- `POST /api/conversations/:id/draft`
+- `POST /api/drafts/:id/approve`
+- `POST /api/drafts/:id/reject`
+- `GET /api/messages/outbound`
+- `GET /api/agents`
+- `GET /api/agents/events`
+- `GET /api/dashboard/stats`
+
+Admin UI:
+
+```bash
+open http://localhost:8000/admin
+```
+
+The Android app claims approved reply rows from `outbound_messages` before it
+falls back to the existing campaign `recipients` queue. Android still never
+generates text; it only sends exact approved queue bodies.

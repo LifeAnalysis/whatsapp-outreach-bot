@@ -79,6 +79,54 @@ export class SupabaseGateway {
     return { pending, processing, sent, failed };
   }
 
+  async selectRows<T>(pathname: string): Promise<T[]> {
+    const response = await this.request(pathname);
+    return (await response.json()) as T[];
+  }
+
+  async insertRows<T>(
+    pathname: string,
+    rows: Record<string, unknown> | Array<Record<string, unknown>>,
+  ): Promise<T[]> {
+    const response = await this.request(pathname, {
+      method: "POST",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(rows),
+    });
+    return (await response.json()) as T[];
+  }
+
+  async upsertRows<T>(
+    pathname: string,
+    rows: Record<string, unknown> | Array<Record<string, unknown>>,
+  ): Promise<T[]> {
+    const response = await this.request(pathname, {
+      method: "POST",
+      headers: {
+        Prefer: "resolution=merge-duplicates,return=representation",
+      },
+      body: JSON.stringify(rows),
+    });
+    return (await response.json()) as T[];
+  }
+
+  async updateRows<T>(
+    pathname: string,
+    patch: Record<string, unknown>,
+  ): Promise<T[]> {
+    const response = await this.request(pathname, {
+      method: "PATCH",
+      headers: { Prefer: "return=representation" },
+      body: JSON.stringify(patch),
+    });
+    return (await response.json()) as T[];
+  }
+
+  async countTable(table: string, filter = ""): Promise<number> {
+    const suffix = filter ? `?${filter}` : "";
+    return this.countRows(`/rest/v1/${table}${suffix}`);
+  }
+
   private async countRows(pathname: string): Promise<number> {
     const response = await this.request(pathname, {
       method: "HEAD",

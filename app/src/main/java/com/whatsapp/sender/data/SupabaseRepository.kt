@@ -8,6 +8,8 @@ import com.whatsapp.sender.data.models.DryRunRecipient
 import com.whatsapp.sender.data.models.ErrorCode
 import com.whatsapp.sender.data.models.LogAction
 import com.whatsapp.sender.data.models.MessageVariation
+import com.whatsapp.sender.data.models.OutboundMessage
+import com.whatsapp.sender.data.models.OutboundMessageStatusUpdate
 import com.whatsapp.sender.data.models.Recipient
 import com.whatsapp.sender.data.models.RecipientStatusUpdate
 import com.whatsapp.sender.data.models.SendLog
@@ -324,6 +326,49 @@ class SupabaseRepository(
             }
             .decodeList<IdOnly>()
             .size
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Approval-gated reply queue
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * Claims one approved outbound reply from `public.outbound_messages`. This is separate
+     * from campaign `recipients` so AI-assisted replies never mutate campaign queue state.
+     */
+    suspend fun claimNextOutboundMessage(deviceId: String, account: WaAccount): OutboundMessage? {
+        val args: JsonObject = buildJsonObject {
+            put("p_device_id", deviceId)
+            put("p_account_type", account.wire())
+        }
+        val list = client.postgrest
+            .rpc("claim_next_outbound_message", args)
+            .decodeList<OutboundMessage>()
+        return list.firstOrNull()
+    }
+
+    suspend fun markOutboundSent(id: String, sentAtIso: String, account: WaAccount) {
+        client.from("outbound_messages").update(
+            OutboundMessageStatusUpdate(
+                status = "sent",
+                sentAt = sentAtIso,
+                accountType = account.wire(),
+            )
+        ) {
+            filter { eq("id", id) }
+        }
+    }
+
+    suspend fun markOutboundFailed(id: String, error: String, account: WaAccount?) {
+        client.from("outbound_messages").update(
+            OutboundMessageStatusUpdate(
+                status = "failed",
+                errorMessage = error.take(500),
+                accountType = account?.wire(),
+            )
+        ) {
+            filter { eq("id", id) }
+        }
     }
 
     // ---------------------------------------------------------------------------------------

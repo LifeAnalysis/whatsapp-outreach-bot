@@ -69,6 +69,10 @@ The project now includes a **12-Factor Agent** server that manages the higher-le
 - **Human-in-the-Loop:** Optional approval step before any messages are queued.
 - **Normalization:** Automatically cleans phone numbers for the Android worker.
 - **Stateless Reducer:** Uses an event-log pattern for reliable state management.
+- **Reply Agents:** 12 role-specific agents for inbound replies, OpenRouter drafts,
+  approvals, outbound reply queueing, and audit events.
+- **Operator UI:** `/admin` dashboard for conversations, drafts, approvals, queues,
+  and agent events.
 
 See [agent-server/README.md](agent-server/README.md) for setup and API details.
 

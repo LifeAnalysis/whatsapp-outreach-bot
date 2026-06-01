@@ -439,7 +439,12 @@ class WhatsAppSenderForegroundService : Service() {
 
                 // ---- Do exactly one send attempt ------------------------------------
                 WaLog.send("tick acc=${account.wire()} sentR=$sentRegular sentB=$sentBusiness msgsInRound=$msgsInCurrentRound")
-                val outcome = sendOne(repo, deviceId, settings, account)
+                val replyOutcome = sendOneOutboundReply(repo, deviceId, settings, account)
+                val outcome = if (replyOutcome == SendOutcome.NothingToClaim) {
+                    sendOne(repo, deviceId, settings, account)
+                } else {
+                    replyOutcome
+                }
                 WaLog.send("outcome acc=${account.wire()} -> ${outcome.javaClass.simpleName}")
 
                 // Update per-account consecutive failure count.
@@ -1192,6 +1197,180 @@ class WhatsAppSenderForegroundService : Service() {
                         account = account,
                     )
                 }
+                SendOutcome.Failure(ErrorCode.UNEXPECTED_EXCEPTION)
+            }
+        }
+    }
+
+    /**
+     * Sends one approved AI/human-reviewed reply from `outbound_messages` before falling
+     * back to the campaign queue. The body is exact text approved by the server; Android
+     * never writes or edits reply copy.
+     */
+    private suspend fun sendOneOutboundReply(
+        repo: SupabaseRepository,
+        deviceId: String,
+        settings: DeviceSettings,
+        account: WaAccount,
+    ): SendOutcome {
+        val service = WhatsAppAccessibilityService.instance
+        if (service == null) {
+            setStatus(
+                State.ERROR,
+                "Accessibility service is off — enable it in Settings",
+                account = account,
+            )
+            return SendOutcome.SkipTick
+        }
+
+        val outbound = repo.claimNextOutboundMessage(deviceId, account)
+            ?: return SendOutcome.NothingToClaim
+
+        val pkg = WaLauncher.packageFor(account)
+        val message = outbound.body
+
+        runCatching {
+            repo.insertLog(
+                deviceId = deviceId,
+                action = LogAction.CLAIMED,
+                phone = outbound.phone,
+                messageText = message,
+                account = account,
+            )
+        }
+
+        setStatus(
+            State.IN_ROUND,
+            "Opening reply to ${outbound.phone} (${account.wire()})",
+            lastPhone = outbound.phone,
+            account = account,
+        )
+
+        val launched = WaLauncher.openChat(this, outbound.phone, pkg)
+        if (!launched) {
+            repo.markOutboundFailed(outbound.id, ErrorCode.LAUNCH_FAILED, account)
+            runCatching {
+                repo.insertLog(
+                    deviceId = deviceId,
+                    action = LogAction.FAILED,
+                    phone = outbound.phone,
+                    errorCode = ErrorCode.LAUNCH_FAILED,
+                    errorMessage = "wa.me intent refused for outbound reply",
+                    messageText = message,
+                    account = account,
+                )
+            }
+            return SendOutcome.Failure(ErrorCode.LAUNCH_FAILED)
+        }
+
+        runCatching {
+            repo.insertLog(
+                deviceId = deviceId,
+                action = LogAction.CHAT_OPENED,
+                phone = outbound.phone,
+                messageText = message,
+                account = account,
+            )
+        }
+
+        val job = WhatsAppAccessibilityService.Job(
+            phone = outbound.phone,
+            message = message,
+            packageName = pkg,
+            settings = settings,
+        )
+
+        val result = runCatching { service.runJob(job) }
+            .getOrElse { WhatsAppAccessibilityService.SendResult.Failure(ErrorCode.UNEXPECTED_EXCEPTION) }
+
+        val nowIso = TimeUtils.nowIsoUtc()
+        return when (result) {
+            is WhatsAppAccessibilityService.SendResult.Success,
+            is WhatsAppAccessibilityService.SendResult.RecoveredAndSent -> {
+                repo.markOutboundSent(outbound.id, nowIso, account)
+                if (result is WhatsAppAccessibilityService.SendResult.RecoveredAndSent) {
+                    runCatching {
+                        repo.insertLog(
+                            deviceId = deviceId,
+                            action = LogAction.RECOVERED,
+                            phone = outbound.phone,
+                            account = account,
+                        )
+                    }
+                }
+                runCatching {
+                    repo.insertLog(
+                        deviceId = deviceId,
+                        action = LogAction.SENT,
+                        phone = outbound.phone,
+                        status = "sent",
+                        messageText = message,
+                        account = account,
+                    )
+                }
+                SendOutcome.Success
+            }
+            is WhatsAppAccessibilityService.SendResult.Failure -> {
+                val code = result.reason.ifBlank { ErrorCode.UNEXPECTED_EXCEPTION }
+                repo.markOutboundFailed(outbound.id, code, account)
+                runCatching {
+                    repo.insertLog(
+                        deviceId = deviceId,
+                        action = LogAction.FAILED,
+                        phone = outbound.phone,
+                        status = "failed",
+                        errorCode = code,
+                        errorMessage = code,
+                        messageText = message,
+                        account = account,
+                    )
+                }
+                SendOutcome.Failure(code)
+            }
+            is WhatsAppAccessibilityService.SendResult.ScreenFailure -> {
+                repo.markOutboundFailed(outbound.id, result.errorCode, account)
+                runCatching {
+                    repo.insertLog(
+                        deviceId = deviceId,
+                        action = LogAction.SCREEN_STATE,
+                        phone = outbound.phone,
+                        errorCode = result.errorCode,
+                        errorMessage = result.snapshot,
+                        account = account,
+                    )
+                }
+                SendOutcome.Failure(result.errorCode)
+            }
+            is WhatsAppAccessibilityService.SendResult.HardPause -> {
+                repo.markOutboundFailed(outbound.id, result.errorCode, account)
+                runCatching {
+                    repo.insertLog(
+                        deviceId = deviceId,
+                        action = LogAction.SCREEN_STATE,
+                        phone = outbound.phone,
+                        errorCode = result.errorCode,
+                        errorMessage = result.snapshot,
+                        account = account,
+                    )
+                }
+                SendOutcome.HardPauseRequired(result.errorCode)
+            }
+            is WhatsAppAccessibilityService.SendResult.BanWarning -> {
+                repo.markOutboundFailed(outbound.id, "${ErrorCode.BAN_WARNING}:${result.keyword}", account)
+                runCatching {
+                    repo.insertLog(
+                        deviceId = deviceId,
+                        action = LogAction.BANNED_WARNING,
+                        phone = outbound.phone,
+                        errorCode = ErrorCode.BAN_WARNING,
+                        errorMessage = result.keyword,
+                        account = account,
+                    )
+                }
+                SendOutcome.HardPauseRequired(ErrorCode.BAN_WARNING)
+            }
+            is WhatsAppAccessibilityService.SendResult.DryRunWouldHaveSent -> {
+                repo.markOutboundFailed(outbound.id, "dry_run_in_production", account)
                 SendOutcome.Failure(ErrorCode.UNEXPECTED_EXCEPTION)
             }
         }
